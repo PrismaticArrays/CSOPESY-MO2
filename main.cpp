@@ -115,6 +115,12 @@ int main() {
                 }
             } else if (flag == "-ls") {
                 std::cout << emulator.getScreenListOutput() << "\n";
+            } else if (flag == "-c") {
+                // structure: screen -c <process_name> <process_memory_size> "<instructions>"
+                // sample line: screen -c faulty_process "DECLARE varA 10; DECLARE varB 5; ADD varA varA varB; WRITE 0x500 varA; READ varC 0x500; PRINT(\"Result: \" + varC)"
+            
+                std::cout << "~~~~~ TO BE IMPLEMENTED ~~~~~\n";
+
             } else {
                 std::cout << "Usage: screen -s <name> | screen -r <name> | screen -ls\n";
             }

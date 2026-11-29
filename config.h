@@ -17,6 +17,11 @@ struct Config {
     uint32_t minIns = 1000;
     uint32_t maxIns = 2000;
     uint32_t delayPerExec = 0;
+    uint32_t max_overall_mem = 64;
+    uint32_t mem_per_frame = 64;
+    uint32_t min_mem_per_proc = 64;
+    uint32_t max_mem_per_proc = 64;
+
 
     const unsigned long long MAX_R = 4294967295ULL;
 
@@ -47,6 +52,14 @@ struct Config {
                     maxIns = std::stoul(val);
                 } else if (key == "delay-per-exec" || key == "delays-per-exec") {
                     delayPerExec = std::stoul(val);
+                } else if (key == "max-overall-mem") {
+                    mem_per_frame = std::stoul(val)
+                } else if (key == "mem-per-frame") {
+                    mem_per_frame = std::stoul(val)
+                } else if (key == "min-mem-per-proc") {
+                    mem_per_frame = std::stoul(val)
+                } else if (key == "max-mem-per-proc") {
+                    mem_per_frame = std::stoul(val)
                 }
             } catch (...) {
                 return false;
