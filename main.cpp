@@ -133,6 +133,8 @@ int main() {
             std::cout << "Batch process generator stopped.\n";
         } else if (cmd == "report-util") {
             emulator.generateReportUtil();
+        } else if (cmd == "vmstat") {
+            std::cout << "VMSTAT |~~~~~ TO BE IMPLEMENTED ~~~~~\n"
         } else if (!cmd.empty()) {
             std::cout << "Unknown command: " << cmd << "\n";
         }
