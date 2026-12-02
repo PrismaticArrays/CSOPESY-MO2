@@ -1,0 +1,2 @@
+# CSOPESY backing store | page size = 256 bytes
+# one line per paged-out page; non-zero uint16 words shown as offset=value

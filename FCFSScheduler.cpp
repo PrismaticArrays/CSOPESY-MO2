@@ -1,10 +1,12 @@
 #include "FCFSScheduler.h"
+#include "Executor.h"
 #include <chrono>
 #include <iostream>
 #include <sstream>
 #include <iomanip>
 
-FCFSScheduler::FCFSScheduler(const Config& cfg) : config(cfg) {
+FCFSScheduler::FCFSScheduler(const Config& cfg, std::shared_ptr<MemoryManager> memory)
+    : config(cfg), mem(memory) {
     cvWorkers = std::vector<std::condition_variable>(config.numCpu);
     coreAssignments = std::vector<std::shared_ptr<Process>>(config.numCpu, nullptr);
     coreBusy = std::vector<bool>(config.numCpu, false);
@@ -12,35 +14,6 @@ FCFSScheduler::FCFSScheduler(const Config& cfg) : config(cfg) {
 
 FCFSScheduler::~FCFSScheduler() {
     stop();
-}
-
-uint32_t FCFSScheduler::clampUint32(int64_t val) {
-    if (val < 0) return 0;
-    if (val > 4294967295LL) return 4294967295U;
-    return static_cast<uint32_t>(val);
-}
-
-void FCFSScheduler::executeInstruction(const std::shared_ptr<Process>& proc, const Instruction& inst, int coreId) {
-    auto getCurrentTimeFormatted = []() {
-        auto now = std::chrono::system_clock::now();
-        std::time_t in_time_t = std::chrono::system_clock::to_time_t(now);
-        std::stringstream ss;
-        ss << std::put_time(std::localtime(&in_time_t), "%m/%d/%Y %I:%M:%S%p");
-        return ss.str();
-    };
-
-    if (inst.type == InstructionType::PRINT) {
-        if (!inst.var1.empty() && proc->variables.find(inst.var1) != proc->variables.end()) {
-            proc->addLog(getCurrentTimeFormatted(), coreId, "Value from: " + std::to_string(proc->variables[inst.var1]));
-        } else {
-            proc->addLog(getCurrentTimeFormatted(), coreId, "Hello world from " + proc->name + "!");
-        }
-    } else if (inst.type == InstructionType::ADD) {
-        int64_t res = static_cast<int64_t>(proc->variables[inst.var1]) + inst.val1;
-        proc->variables[inst.var1] = clampUint32(res);
-    } else if (inst.type == InstructionType::SLEEP) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(inst.sleepTicks * 5));
-    }
 }
 
 void FCFSScheduler::workerLoop(int coreId) {
@@ -57,8 +30,12 @@ void FCFSScheduler::workerLoop(int coreId) {
         }
 
         if (proc) {
+            bool killed = false;
             while (proc->currentLine < proc->totalLines && running) {
-                executeInstruction(proc, proc->flattenedInstructions[proc->currentLine], coreId);
+                if (!executeInstruction(proc, *mem, config, proc->flattenedInstructions[proc->currentLine], coreId)) {
+                    killed = true;          // memory access violation -> do not advance, terminate
+                    break;
+                }
                 proc->currentLine++;
 
                 if (config.delayPerExec > 0) {
@@ -68,9 +45,12 @@ void FCFSScheduler::workerLoop(int coreId) {
                 }
             }
 
+            bool finished = killed || proc->currentLine >= proc->totalLines;
+            if (finished) mem->releaseProcess(proc);    // free its frames (before taking queueMutex)
+
             {
                 std::unique_lock<std::mutex> lock(queueMutex);
-                proc->state = ProcessState::FINISHED;
+                proc->state = killed ? ProcessState::TERMINATED : ProcessState::FINISHED;
                 coreAssignments[coreId] = nullptr;
                 coreBusy[coreId] = false;
                 cvScheduler.notify_one();
@@ -131,6 +111,7 @@ void FCFSScheduler::addProcess(std::shared_ptr<Process> proc) {
 }
 
 int FCFSScheduler::getUsedCoresCount() const {
+    std::lock_guard<std::mutex> lock(queueMutex);   // coreBusy is written by worker/scheduler threads
     int count = 0;
     for (bool busy : coreBusy) {
         if (busy) count++;

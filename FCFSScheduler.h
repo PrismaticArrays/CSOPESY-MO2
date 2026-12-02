@@ -2,15 +2,18 @@
 #define FCFSSCHEDULER_H
 
 #include "Scheduler.h"
+#include "MemoryManager.h"
 #include <vector>
 #include <queue>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
+#include <atomic>
 
 class FCFSScheduler : public Scheduler {
 private:
     Config config;
+    std::shared_ptr<MemoryManager> mem;
     std::vector<std::thread> workerThreads;
     std::thread schedulerThread;
 
@@ -22,15 +25,13 @@ private:
     std::condition_variable cvScheduler;
     std::vector<std::condition_variable> cvWorkers;
 
-    bool running = false;
+    std::atomic<bool> running{false};
 
     void workerLoop(int coreId);
     void schedulerLoop();
-    void executeInstruction(const std::shared_ptr<Process>& proc, const Instruction& inst, int coreId);
-    uint32_t clampUint32(int64_t val);
 
 public:
-    FCFSScheduler(const Config& cfg);
+    FCFSScheduler(const Config& cfg, std::shared_ptr<MemoryManager> memory);
     ~FCFSScheduler() override;
 
     void start() override;

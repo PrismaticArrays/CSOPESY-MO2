@@ -51,7 +51,7 @@ The **CSOPESY Emulator** bridges lower-level multi-threading with operating syst
 Run the following command in your PowerShell or terminal from the root directory:
 
 ```bash
-g++ -std=c++11 -pthread main.cpp FCFSScheduler.cpp RoundRobinScheduler.cpp SystemEmulator.cpp -o csopesy.exe -static
+g++ -std=c++11 -pthread main.cpp FCFSScheduler.cpp RoundRobinScheduler.cpp SystemEmulator.cpp MemoryManager.cpp Executor.cpp -o csopesy.exe -static
 ```
 
 ### Running the Emulator

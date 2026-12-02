@@ -3,7 +3,7 @@
 
 #include <memory>
 #include "Process.h"
-#include "Config.h"
+#include "config.h"
 
 class Scheduler {
 public:
