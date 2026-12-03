@@ -1,171 +1,66 @@
-# 🖥️ CSOPESY OS Emulator & Process Scheduler
+# CSOPESY MO2 - Multitasking OS Emulator (demand paging + backing store)
 
-![C++11](https://img.shields.io/badge/Language-C%2B%2B11-blue.svg)
-![Threading](https://img.shields.io/badge/Concurrency-POSIX_Threads-green.svg)
-![License](https://img.shields.io/badge/Academic-CSOPESY_Project-orange.svg)
+Entry point (`main()`): **`main.cpp`**.  Group: Malicsi, Patrick - Marinas, Mervyn - Dumaran, Marc.
 
-A multi-threaded **Operating System Emulator** and **Process Scheduler CLI** written in C++11. This application simulates CPU core worker pools, dynamic dummy process instruction execution, preemptive (Round Robin) and non-preemptive (FCFS) scheduling algorithms, and Linux-style `screen` session multiplexing.
-
----
-
-## 📌 Table of Contents
-1. [Overview](#-overview)
-2. [Features](#-features)
-3. [Compilation & Execution](#-compilation--execution)
-4. [Configuration (`config.txt`)](#-configuration-configtxt)
-5. [CLI Commands Reference](#-cli-commands-reference)
-6. [Step-by-Step Verification & Testing Guide](#-step-by-step-verification--testing-guide)
-7. [Repository File Structure](#-repository-file-structure)
-8. [Authors](#-authors)
-
----
-
-## ⚙️ Overview
-
-The **CSOPESY Emulator** bridges lower-level multi-threading with operating system scheduling concepts:
-* **Hardware Simulation**: Configures CPU worker threads running concurrently based on user specifications.
-* **Process Engine**: Evaluates instruction lines (`PRINT`, `DECLARE`, `ADD`, `SUBTRACT`, `SLEEP`, `FOR` loops) while keeping process memory bounded and safe.
-* **Screen Multiplexing**: Emulates the Linux `screen` command, allowing users to spawn, inspect, attach, and detach process sub-shells cleanly.
-
----
-
-## ✨ Features
-
-- 🔒 **System Gatekeeper**: Blocks execution of CLI tasks until `initialize` reads configuration files.
-- 🔄 **Dual Scheduling Engines**:
-  - **First-Come, First-Served (FCFS)**: Non-preemptive execution where processes hold assigned cores until termination.
-  - **Round-Robin (RR)**: Preemptive time-sliced execution that context-switches tasks across CPU worker threads after a set quantum.
-- 📺 **Session Multiplexer**: Sub-shell navigation for active processes (`screen -s`, `screen -r`, `process-smi`).
-- 📊 **Utilization Reporting**: Real-time stats display (`screen -ls`) and automated log file export (`report-util`).
-
----
-
-## 🛠️ Compilation & Execution
-
-### Prerequisites
-* A C++11 compliant compiler (`g++` / MinGW-w64 on Windows or GCC on Linux).
-* POSIX threads support (`-pthread`).
-
-### Build Command
-
-Run the following command in your PowerShell or terminal from the root directory:
-
+## Build & run
 ```bash
-g++ -std=c++11 -pthread main.cpp FCFSScheduler.cpp RoundRobinScheduler.cpp SystemEmulator.cpp -o csopesy.exe -static
+make                      # g++ -std=c++17 -pthread  ->  ./csopesy      (Linux / MSYS2)
+make test                 # deterministic scheduler + paging regression tests (tests/sim_test.cpp)
 ```
-
-### Running the Emulator
-
+Windows (PowerShell / MinGW-w64), from this folder:
 ```powershell
+g++ -std=c++17 -O2 -pthread main.cpp SystemEmulator.cpp Scheduler.cpp MemoryManager.cpp Instruction.cpp -o csopesy.exe -static
 .\csopesy.exe
 ```
+`config.txt` must be in the working directory. Change parameters only - no recompiling is needed.
 
----
+## config.txt
+Space-separated `key value` lines (quotes around `"rr"` / `"fcfs"` are optional). Every value is range-checked on `initialize`.
 
-## ⚙️ Configuration (`config.txt`)
+| key | range | meaning |
+|---|---|---|
+| num-cpu | 1-128 | CPU cores |
+| scheduler | fcfs / rr | algorithm |
+| quantum-cycles | 1-2^32 | RR time slice, in CPU ticks |
+| batch-process-freq | 1-2^32 | `scheduler-start` spawns one process every N **CPU ticks** |
+| min-ins / max-ins | 1-2^32 | instructions per generated process |
+| delays-per-exec | 0-2^32 | busy-wait ticks after each instruction (process keeps the core) |
+| max-overall-mem | 2^6-2^16 | physical memory (bytes) |
+| mem-per-frame | 2^6-2^16 | frame = page size (bytes); frames = max-overall-mem / mem-per-frame (>= 2) |
+| min-mem-per-proc / max-mem-per-proc | 2^6-2^16 | process memory is a random power of two in this range |
+| tick-ms *(optional, not in spec)* | 1-1000 | wall-clock length of one tick, default 1 ms |
 
-The emulator reads `config.txt` upon running `initialize`. You can tweak system behaviors directly in this file:
+## Commands
+`initialize` must be run first; everything else (except `exit`) is rejected until then.
 
-```text
-num-cpu 4
-scheduler "rr"
-quantum-cycles 5
-batch-process-freq 5
-min-ins 500
-max-ins 1000
-delays-per-exec 50
-```
+| command | effect |
+|---|---|
+| `scheduler-start` / `scheduler-test` / `scheduler-stop` | start / stop batch generation (`p01`, `p02`, ... with random PRINT/DECLARE/ADD/SUBTRACT/SLEEP/READ/WRITE) |
+| `screen -s <name> <mem>` | create a process (random instructions) and attach. `<mem>` = power of 2 in [64, 65536], else `invalid memory allocation` |
+| `screen -c <name> <mem> "<instr; instr; ...>"` | create a process from 1-50 user instructions, else `invalid command` |
+| `screen -r <name>` | attach. Finished/unknown -> `Process <name> not found.`; killed by a violation -> `Process <name> shut down due to memory access violation error that occurred at HH:MM:SS. 0xADDR invalid.` |
+| `screen -ls` | cores used/available, running, finished and terminated processes |
+| `process-smi` | summary: CPU util, memory usage/util, per-process resident memory (inside a process screen: that process's logs/progress) |
+| `vmstat` | total/used/free memory, idle/active/total CPU ticks, pages paged in/out, process and frame counts |
+| `report-util` | writes the `screen -ls` report to `csopesy-log.txt` |
+| `exit` | leave a process screen / quit |
 
-| Parameter | Type | Range | Description |
-| :--- | :--- | :--- | :--- |
-| `num-cpu` | `int` | `[1, 128]` | Total CPU worker threads allocated. |
-| `scheduler` | `string` | `"fcfs"` / `"rr"` | Active scheduling algorithm. |
-| `quantum-cycles` | `uint32` | `[1, 2^32]` | Quantum cycle time-slice allocated per process in Round Robin mode. |
-| `batch-process-freq` | `uint32` | `[1, 2^32]` | CPU cycle interval for spawning batch processes in `scheduler-start`. |
-| `min-ins` / `max-ins` | `uint32` | `[1, 2^32]` | Min/Max instruction line length generated per process. |
-| `delays-per-exec` | `uint32` | `[0, 2^32]` | Execution delay per instruction line (set `> 0` to observe live context switching). |
+Instruction set: `PRINT("text" + var)`, `DECLARE var value`, `ADD dst a b`, `SUBTRACT dst a b`, `SLEEP ticks`,
+`READ var 0xADDR`, `WRITE 0xADDR value|var`.  uint16 values are clamped to [0, 65535].
 
----
-
-## 💻 CLI Commands Reference
-
-### Main Console Menu (`root:\>`)
-
-| Command | Action |
-| :--- | :--- |
-| `initialize` | Loads `config.txt`, provisions CPU threads, and unlocks CLI commands. |
-| `scheduler-start` | Starts the background thread generating batch processes (`p01`, `p02`, ...). |
-| `scheduler-stop` | Stops batch process generation. |
-| `screen -ls` | Displays live CPU core utilization %, cores used/available, running processes, and finished processes. |
-| `screen -s <name>` | Spawns a custom process with `<name>` and immediately attaches to its sub-shell. |
-| `screen -r <name>` | Attaches to a running process console named `<name>`. |
-| `report-util` | Generates and exports full CPU utilization & process history to `csopesy-log.txt`. |
-| `exit` | Gracefully shuts down CPU worker threads and closes the emulator. |
-
-### Process Sub-Shell View (inside `screen`)
-
-| Command | Action |
-| :--- | :--- |
-| `process-smi` | Prints process ID, total instruction lines, current execution line, and timestamped log outputs. |
-| `exit` | Detachees from the current process screen back to the main console menu. |
-
----
-
-## 🧪 Step-by-Step Verification & Testing Guide
-
-Share this sequence with peer reviewers to demonstrate system features:
-
-### 1. Gatekeeper Verification
-1. Launch `.\csopesy.exe`.
-2. Type `screen -ls` before initializing.
-3. **Result**: System blocks access with `"Please initialize the application first using 'initialize'."`
-
-### 2. Testing Round Robin (Preemptive Scheduling)
-1. Open `config.txt` and verify parameters: `scheduler "rr"` and `delays-per-exec 50`.
-2. Launch `.\csopesy.exe` $\rightarrow$ Run `initialize` $\rightarrow$ Run `scheduler-start`.
-3. Wait 3 seconds, then run `screen -ls` to pick an active process (e.g., `p03`).
-4. Re-attach to the process: `screen -r p03`.
-5. Enter `process-smi` multiple times every few seconds.
-   * 🎯 **Proof of Preemption**: Look at the `Core:<id>` column in the log entries. You will see `p03` migrating across multiple cores (e.g., `Core:1` $\rightarrow$ `Core:2` $\rightarrow$ `Core:0` $\rightarrow$ `Core:3`) as its quantum time expires.
-6. Type `exit` to return to the main menu.
-
-### 3. Testing FCFS (Non-Preemptive Scheduling)
-1. Open `config.txt` and change the scheduler to: `scheduler "fcfs"` and `delays-per-exec 50`.
-2. Launch `.\csopesy.exe` $\rightarrow$ Run `initialize` $\rightarrow$ Run `scheduler-start`.
-3. Run `screen -ls` to pick an active process (e.g., `p01`).
-4. Re-attach to the process: `screen -r p01`.
-5. Enter `process-smi` multiple times.
-   * 🎯 **Proof of Non-Preemption**: Every log entry for `p01` remains locked to a single core (e.g., `Core:0`) without migrating to any other core.
-6. Type `exit` to return to the main menu.
-
-### 4. Error Handling & Report Generation
-1. Try attaching to a non-existent process: `screen -r non_existent`.
-   * **Result**: Displays `"Process non_existent not found."` without crashing.
-2. Stop process generation: `scheduler-stop`.
-3. Save metrics: `report-util`.
-   * **Result**: Generates a summary report in `csopesy-log.txt`.
-4. Close application: `exit`.
-
----
-
-## 📁 Repository File Structure
-
-```text
-├── FCFSScheduler.cpp       # FCFS scheduling queue implementation
-├── FCFSScheduler.h
-├── RoundRobinScheduler.cpp  # Round Robin scheduling queue & quantum preemption
-├── RoundRobinScheduler.h
-├── Scheduler.cpp           # Abstract scheduler base interface
-├── Scheduler.h
-├── SystemEmulator.cpp      # CLI interpreter, core manager, & screen multiplexer
-├── SystemEmulator.h
-├── Process.cpp             # Process state & dynamic instruction execution logic
-├── Process.h
-├── main.cpp                # Application entry point
-├── config.h                # Structs for configuration parameters
-├── instruction.h           # Instruction types & safe instruction generator
-├── config.txt              # Active runtime configurations
-└── README.md               # Documentation
-```
-
----
+## Design
+* **Clock** - one tick thread advances a global tick counter; each tick every core executes one CPU cycle or counts as idle
+  (`idle + active = total` ticks, shown by `vmstat`). `batch-process-freq`, `quantum-cycles`, `delays-per-exec` are all in ticks.
+* **Scheduler** (`Scheduler.cpp`) - FCFS and RR share one implementation; RR preempts after `quantum-cycles` ticks. SLEEP releases the core.
+* **Address space** - `[0x00,0x3F]` is the 64-byte symbol table (32 x uint16, variables live in emulated memory);
+  `[0x40, memSize)` is data. Valid uint16 access: `addr + 2 <= memSize`; anything else is a memory access violation and
+  the process is terminated. Writing into `[0x00,0x3F]` overwrites variables (like a real stack smash).
+* **Demand paging** (`MemoryManager.cpp`) - nothing is loaded at creation. Before an instruction runs, every page it needs is made
+  resident; a missing page is a page fault: take a free frame, else evict the FIFO victim (never a page the current instruction
+  needs), write it to the backing store, load the page. Each page-in costs the process one extra tick. Faults only happen while the
+  process holds a CPU core. Variable instructions fault on the symbol-table page; READ/WRITE fault on the data page(s).
+* **Backing store** - pages that are swapped out are listed in `csopesy-backing-store.txt` (rewritten at most every 100 ms,
+  and always on `vmstat`/`exit`); pages are removed from it when paged back in or when the process ends.
+* **Memory footprint of processes** - batch processes generate their instructions lazily from a seed, so thousands of queued
+  processes cost almost no RAM.
+* **Threading** - one mutex protects all emulator state (CLI thread vs. tick thread).

@@ -1,131 +1,150 @@
 #include "MemoryManager.h"
 #include <algorithm>
-#include <cstdlib>
+#include <fstream>
+#include <cstdio>
 
-MemoryManager::MemoryManager(const Config& c) : cfg(c) {
-    frameSize = cfg.mem_per_frame;
-    numFrames = cfg.max_overall_mem / frameSize;          // 16384/256 = 64
-    physicalMemory.assign(numFrames * frameSize, 0);
+static const char* kBackingStoreFile = "csopesy-backing-store.txt";
+
+MemoryManager::MemoryManager(const Config& cfg) {
+    frameSize = cfg.memPerFrame;
+    numFrames = cfg.maxOverallMem / frameSize;
+    physicalMemory.assign((size_t)numFrames * frameSize, 0);
     frameTable.resize(numFrames);
     for (uint32_t i = 0; i < numFrames; ++i) freeFrames.push_back((int)i);
+    lastFlush = std::chrono::steady_clock::now();
+    flushBackingStore(true);                 // file exists (empty store) right after "initialize"
 }
 
-uint32_t MemoryManager::pickProcessMemSize() {
-    std::vector<uint32_t> options;
-    for (uint32_t s = 1; s <= cfg.max_mem_per_proc; s <<= 1)
-        if (s >= cfg.min_mem_per_proc && s % frameSize == 0) options.push_back(s);
-    if (options.empty()) return cfg.min_mem_per_proc;
-    return options[rand() % options.size()];
+MemoryManager::~MemoryManager() { flushBackingStore(true); }
+
+void MemoryManager::registerProcess(Process& p) {
+    uint32_t pages = (p.memSize + frameSize - 1) / frameSize;     // ceil: a process may be smaller than a frame
+    p.pageTable.assign(pages, PageTableEntry());                   // demand paging: nothing loaded yet
 }
 
-void MemoryManager::registerProcess(const std::shared_ptr<Process>& p) {
-    std::lock_guard<std::mutex> lk(memMutex);
-    p->pageTable.assign(p->memSize / frameSize, PageTableEntry());
-    // DEMAND paging: nothing is loaded here.
-}
-
-void MemoryManager::releaseProcess(const std::shared_ptr<Process>& p) {
-    std::lock_guard<std::mutex> lk(memMutex);
-    for (auto& pte : p->pageTable) {
+void MemoryManager::releaseProcess(Process& p) {
+    for (auto& pte : p.pageTable) {
         if (pte.valid) {
             frameTable[pte.frame].owner = nullptr;
             freeFrames.push_back(pte.frame);
             pte = PageTableEntry();
         }
     }
-    auto it = backingStore.lower_bound(std::make_pair(p->id, 0u));
-    while (it != backingStore.end() && it->first.first == p->id)
-        it = backingStore.erase(it);
+    auto it = backingStore.lower_bound(std::make_pair(p.id, 0u));
+    bool erased = false;
+    while (it != backingStore.end() && it->first.first == p.id) { it = backingStore.erase(it); erased = true; }
+    if (erased) storeDirty = true;
 }
 
-// ---- translation (section 4 of the pseudocode) ----
-uint8_t* MemoryManager::locate(Process& p, uint32_t vaddr, bool isWrite, MemAccessResult& res) {
-    uint32_t page = vaddr / frameSize, off = vaddr % frameSize;
-    if (vaddr >= p.memSize) { res.violation = true; return nullptr; }
-
-    PageTableEntry& pte = p.pageTable[page];
-    if (!pte.valid) pageIn(p, page, res);                 // PAGE FAULT
-
-    ++clock;
-    pte.referenced = true;
-    pte.lastUsed   = clock;
-    if (isWrite) pte.dirty = true;
-    return &physicalMemory[pte.frame * frameSize + off];
-}
-
-// ---- fault handler (section 5) ----
-void MemoryManager::pageIn(Process& p, uint32_t page, MemAccessResult& res) {
-    int frame;
-    if (!freeFrames.empty()) { frame = freeFrames.front(); freeFrames.pop_front(); }
-    else                     { frame = selectVictim();      evict(frame, res); }
-
-    uint8_t* dst = &physicalMemory[frame * frameSize];
-    auto it = backingStore.find(std::make_pair(p.id, page));
-    if (it == backingStore.end()) std::fill(dst, dst + frameSize, 0);   // first touch: zero page
-    else std::copy(it->second.begin(), it->second.end(), dst);
-
-    PageTableEntry& pte = p.pageTable[page];
-    pte.frame = frame; pte.valid = true; pte.dirty = false;
-    pte.referenced = true; pte.loadTime = ++clock; pte.lastUsed = clock;
-
-    frameTable[frame].owner = &p;
-    frameTable[frame].page  = page;
-
-    ++pagesIn; ++p.pageFaults; ++res.pageIns;
-}
-
-// ---- replacement (section 6) ----
-int MemoryManager::selectVictim() {
-    bool lru = (cfg.replacementPolicy == "lru");
+int MemoryManager::selectVictim(const Process& requester, const uint32_t* pinned, int nPinned) const {
     int best = -1; uint64_t bestKey = UINT64_MAX;
     for (uint32_t f = 0; f < numFrames; ++f) {
-        if (!frameTable[f].owner) continue;
-        const PageTableEntry& e = frameTable[f].owner->pageTable[frameTable[f].page];
-        uint64_t key = lru ? e.lastUsed : e.loadTime;     // FIFO vs LRU
+        const FrameInfo& fi = frameTable[f];
+        if (!fi.owner) continue;
+        bool isPinned = false;
+        if (fi.owner == &requester)
+            for (int i = 0; i < nPinned; ++i) if (pinned[i] == fi.page) isPinned = true;
+        if (isPinned) continue;                                   // never steal a page the current instruction needs
+        uint64_t key = fi.owner->pageTable[fi.page].loadTime;     // FIFO
         if (key < bestKey) { bestKey = key; best = (int)f; }
     }
     return best;
 }
 
-void MemoryManager::evict(int frame, MemAccessResult& res) {
+void MemoryManager::evict(int frame) {
     FrameInfo& fi = frameTable[frame];
     PageTableEntry& v = fi.owner->pageTable[fi.page];
-    if (v.dirty) {
-        uint8_t* src = &physicalMemory[frame * frameSize];
-        backingStore[std::make_pair(fi.owner->id, fi.page)].assign(src, src + frameSize);
-        ++pagesOut; ++res.pageOuts;
-    }
-    v.valid = false; v.frame = -1; v.dirty = false; v.referenced = false;
+    const uint8_t* src = &physicalMemory[(size_t)frame * frameSize];
+
+    Swapped s;
+    s.procName = fi.owner->name;
+    s.data.assign(src, src + frameSize);                           // page-out to backing store
+    backingStore[std::make_pair(fi.owner->id, fi.page)] = std::move(s);
+    storeDirty = true;
+
+    v.valid = false; v.frame = -1;
     fi.owner = nullptr;
+    ++pagesOut;
 }
 
-// ---- public access: 2 bytes, byte-by-byte so a value can straddle a page boundary ----
-MemAccessResult MemoryManager::read(Process& p, uint32_t addr, uint16_t& out) {
-    std::lock_guard<std::mutex> lk(memMutex);
-    MemAccessResult res;
-    uint8_t* lo = locate(p, addr,     false, res); if (res.violation) return res;
-    uint8_t  b0 = *lo;
-    uint8_t* hi = locate(p, addr + 1, false, res); if (res.violation) return res;
-    out = (uint16_t)(b0 | (*hi << 8));
-    return res;
+void MemoryManager::pageIn(Process& p, uint32_t page, const uint32_t* pinned, int nPinned) {
+    int frame;
+    if (!freeFrames.empty()) { frame = freeFrames.front(); freeFrames.pop_front(); }
+    else {
+        frame = selectVictim(p, pinned, nPinned);
+        evict(frame);
+    }
+
+    uint8_t* dst = &physicalMemory[(size_t)frame * frameSize];
+    auto it = backingStore.find(std::make_pair(p.id, page));
+    if (it == backingStore.end()) std::fill(dst, dst + frameSize, 0);          // first touch: zero page
+    else {
+        std::copy(it->second.data.begin(), it->second.data.end(), dst);        // page-in from backing store
+        backingStore.erase(it);
+        storeDirty = true;
+    }
+
+    PageTableEntry& pte = p.pageTable[page];
+    pte.frame = frame; pte.valid = true; pte.loadTime = ++clock;
+    frameTable[frame].owner = &p;
+    frameTable[frame].page  = page;
+    ++pagesIn; ++p.pageFaults;
 }
 
-MemAccessResult MemoryManager::write(Process& p, uint32_t addr, uint16_t v) {
-    std::lock_guard<std::mutex> lk(memMutex);
-    MemAccessResult res;
-    uint8_t* lo = locate(p, addr,     true, res); if (res.violation) return res;
-    *lo = (uint8_t)(v & 0xFF);
-    uint8_t* hi = locate(p, addr + 1, true, res); if (res.violation) return res;
-    *hi = (uint8_t)(v >> 8);
-    return res;
+int MemoryManager::ensureResident(Process& p, const uint32_t* pages, int n) {
+    int faults = 0;
+    for (int i = 0; i < n; ++i) {
+        if (!p.pageTable[pages[i]].valid) { pageIn(p, pages[i], pages, n); ++faults; }
+    }
+    return faults;
+}
+
+uint8_t* MemoryManager::bytePtr(const Process& p, uint32_t vaddr) const {
+    const PageTableEntry& e = p.pageTable[vaddr / frameSize];
+    return const_cast<uint8_t*>(&physicalMemory[(size_t)e.frame * frameSize + vaddr % frameSize]);
+}
+
+uint16_t MemoryManager::read16(const Process& p, uint32_t vaddr) const {
+    return (uint16_t)(*bytePtr(p, vaddr) | (*bytePtr(p, vaddr + 1) << 8));
+}
+
+void MemoryManager::write16(const Process& p, uint32_t vaddr, uint16_t v) {
+    *bytePtr(p, vaddr)     = (uint8_t)(v & 0xFF);
+    *bytePtr(p, vaddr + 1) = (uint8_t)(v >> 8);
 }
 
 MemStats MemoryManager::stats() const {
-    std::lock_guard<std::mutex> lk(memMutex);
     MemStats s;
+    s.frameSize = frameSize; s.numFrames = numFrames;
+    s.usedFrames = numFrames - (uint32_t)freeFrames.size();
     s.totalBytes = numFrames * frameSize;
     s.freeBytes  = (uint32_t)freeFrames.size() * frameSize;
     s.usedBytes  = s.totalBytes - s.freeBytes;
     s.pagesIn = pagesIn; s.pagesOut = pagesOut;
     return s;
+}
+
+// The backing store is a plain text file that can be opened at any time. It lists the pages that are
+// currently swapped out. Writes are throttled (<= 1 per 100 ms) unless 'force' is set.
+void MemoryManager::flushBackingStore(bool force) {
+    if (!storeDirty) return;
+    auto now = std::chrono::steady_clock::now();
+    if (!force && now - lastFlush < std::chrono::milliseconds(100)) return;
+
+    std::ofstream f(kBackingStoreFile, std::ios::trunc);
+    if (!f.is_open()) return;
+    f << "# CSOPESY backing store - pages currently swapped out of physical memory\n";
+    f << "# page size: " << frameSize << " bytes | swapped pages: " << backingStore.size() << "\n";
+    f << "# format: pid process page : bytes (hex, little-endian memory order)\n";
+    static const char* hex = "0123456789ABCDEF";
+    for (const auto& kv : backingStore) {
+        const Swapped& s = kv.second;
+        f << kv.first.first << " " << s.procName << " " << kv.first.second << " : ";
+        bool zero = std::all_of(s.data.begin(), s.data.end(), [](uint8_t b) { return b == 0; });
+        if (zero) f << "(zero-filled)";
+        else for (uint8_t b : s.data) f << hex[b >> 4] << hex[b & 15];
+        f << "\n";
+    }
+    storeDirty = false;
+    lastFlush = now;
 }

@@ -5,93 +5,122 @@
 #include <fstream>
 #include <cstdint>
 #include <iostream>
-#include <stdexcept>
+#include <cctype>
 
 enum class SchedulerAlgorithm { FCFS, RR };
 
 inline bool isValidMemSize(unsigned long long v) {
-    return v >= 64 && v <= 65536 && (v & (v - 1)) == 0;
+    return v >= 64 && v <= 65536 && (v & (v - 1)) == 0;   // power of 2 in [2^6, 2^16]
 }
 
 struct Config {
-    int numCpu = 4;
+    // ---- MO1 parameters ----
+    int      numCpu          = 4;
     SchedulerAlgorithm scheduler = SchedulerAlgorithm::RR;
-    uint32_t quantumCycles = 5;
-    uint32_t batchProcessFreq = 1;
-    uint32_t minIns = 1000;
-    uint32_t maxIns = 2000;
-    uint32_t delayPerExec = 0;
+    uint64_t quantumCycles   = 5;
+    uint64_t batchProcessFreq = 1;
+    uint64_t minIns          = 1000;
+    uint64_t maxIns          = 2000;
+    uint64_t delayPerExec    = 0;
 
-    // For Memory management
-    uint32_t max_overall_mem = 64;
-    uint32_t mem_per_frame = 64;
-    uint32_t min_mem_per_proc = 64;
-    uint32_t max_mem_per_proc = 64;
+    // ---- MO2 parameters ----
+    uint32_t maxOverallMem   = 16384;
+    uint32_t memPerFrame     = 256;
+    uint32_t minMemPerProc   = 64;
+    uint32_t maxMemPerProc   = 4096;
 
-    uint32_t pageInDelayMs = 20;
-    uint32_t pageOutDelayMs = 20;
+    // ---- Optional (NOT in the spec): wall-clock length of one CPU tick in ms. Default 1. ----
+    uint32_t tickMs          = 1;
 
-    const unsigned long long MAX_R = 4294967295ULL;
+    static bool parseUnsigned(const std::string& s, unsigned long long& out) {
+        if (s.empty()) return false;
+        for (char c : s) if (!std::isdigit((unsigned char)c)) return false;
+        if (s.size() > 12) return false;
+        out = std::stoull(s);
+        return true;
+    }
 
     bool load(const std::string& path) {
         std::ifstream file(path);
         if (!file.is_open()) {
-            std::cout << "ERROR: Config file not found.\n";
+            std::cout << "ERROR: Config file '" << path << "' not found.\n";
             return false;
         }
 
         std::string key, val;
+        bool seenMem[4] = {false, false, false, false};
         while (file >> key >> val) {
-            try {
-                if (!val.empty() && (val.front() == '"' || val.front() == '\'')) {
-                    val = val.substr(1, val.size() - 2);
-                }
-                if (key == "num-cpu") {
-                    numCpu = std::stoi(val);
-                } else if (key == "scheduler") {
-                    scheduler = (val == "fcfs") ? SchedulerAlgorithm::FCFS : SchedulerAlgorithm::RR;
-                } else if (key == "quantum-cycles") {
-                    quantumCycles = std::stoul(val);
-                } else if (key == "batch-process-freq") {
-                    batchProcessFreq = std::stoul(val);
-                } else if (key == "min-ins") {
-                    minIns = std::stoul(val);
-                } else if (key == "max-ins") {
-                    maxIns = std::stoul(val);
-                } else if (key == "delay-per-exec" || key == "delays-per-exec") {
-                    delayPerExec = std::stoul(val);
-                } else if (key == "max-overall-mem") {
-                    max-overall-mem = std::stoul(val)
-                } else if (key == "mem-per-frame") {
-                    mem_per_frame = std::stoul(val)
-                } else if (key == "min-mem-per-proc") {
-                    min-mem-per-proc = std::stoul(val)
-                } else if (key == "max-mem-per-proc") {
-                    max-mem-per-proc = std::stoul(val)
-                }
-            } catch (...) {
+            if (val.size() >= 2 && (val.front() == '"' || val.front() == '\'') && val.back() == val.front())
+                val = val.substr(1, val.size() - 2);
+
+            if (key == "scheduler") {
+                if (val == "fcfs")      scheduler = SchedulerAlgorithm::FCFS;
+                else if (val == "rr")   scheduler = SchedulerAlgorithm::RR;
+                else { std::cout << "ERROR: scheduler must be \"fcfs\" or \"rr\".\n"; return false; }
+                continue;
+            }
+
+            unsigned long long n = 0;
+            if (!parseUnsigned(val, n)) {
+                std::cout << "ERROR: invalid value '" << val << "' for '" << key << "'.\n";
                 return false;
             }
+            const unsigned long long MAX_R = 4294967296ULL;   // 2^32
+
+            if (key == "num-cpu") {
+                if (n < 1 || n > 128) { std::cout << "ERROR: num-cpu must be in [1, 128].\n"; return false; }
+                numCpu = (int)n;
+            } else if (key == "quantum-cycles") {
+                if (n < 1 || n > MAX_R) { std::cout << "ERROR: quantum-cycles must be in [1, 2^32].\n"; return false; }
+                quantumCycles = n;
+            } else if (key == "batch-process-freq") {
+                if (n < 1 || n > MAX_R) { std::cout << "ERROR: batch-process-freq must be in [1, 2^32].\n"; return false; }
+                batchProcessFreq = n;
+            } else if (key == "min-ins") {
+                if (n < 1 || n > MAX_R) { std::cout << "ERROR: min-ins must be in [1, 2^32].\n"; return false; }
+                minIns = n;
+            } else if (key == "max-ins") {
+                if (n < 1 || n > MAX_R) { std::cout << "ERROR: max-ins must be in [1, 2^32].\n"; return false; }
+                maxIns = n;
+            } else if (key == "delay-per-exec" || key == "delays-per-exec") {
+                if (n > MAX_R) { std::cout << "ERROR: delays-per-exec must be in [0, 2^32].\n"; return false; }
+                delayPerExec = n;
+            } else if (key == "max-overall-mem")  { maxOverallMem = (uint32_t)n; seenMem[0] = true; if (n > 0xFFFFFFFFULL) return memErr(); }
+            else if (key == "mem-per-frame")      { memPerFrame   = (uint32_t)n; seenMem[1] = true; if (n > 0xFFFFFFFFULL) return memErr(); }
+            else if (key == "min-mem-per-proc")   { minMemPerProc = (uint32_t)n; seenMem[2] = true; if (n > 0xFFFFFFFFULL) return memErr(); }
+            else if (key == "max-mem-per-proc")   { maxMemPerProc = (uint32_t)n; seenMem[3] = true; if (n > 0xFFFFFFFFULL) return memErr(); }
+            else if (key == "tick-ms")            { tickMs = (uint32_t)(n < 1 ? 1 : (n > 1000 ? 1000 : n)); }
+            else { std::cout << "WARNING: unknown config key '" << key << "' ignored.\n"; }
         }
+
+        const char* memNames[4] = {"max-overall-mem", "mem-per-frame", "min-mem-per-proc", "max-mem-per-proc"};
+        for (int i = 0; i < 4; ++i)
+            if (!seenMem[i]) std::cout << "WARNING: '" << memNames[i] << "' missing in config.txt; using default.\n";
+
+        if (minIns > maxIns) { std::cout << "ERROR: min-ins must be <= max-ins.\n"; return false; }
         return validateMemory();
     }
 
     bool validateMemory() const {
-        if (!isValidMemSize(max_overall_mem) || !isValidMemSize(mem_per_frame) || !isValidMemSize(min_mem_per_proc) || !isValidMemSize(max_mem_per_proc)) {
+        if (!isValidMemSize(maxOverallMem) || !isValidMemSize(memPerFrame) ||
+            !isValidMemSize(minMemPerProc) || !isValidMemSize(maxMemPerProc)) {
             std::cout << "ERROR: memory parameters must be powers of 2 in [64, 65536].\n";
             return false;
         }
-        if (min_mem_per_proc > max_mem_per_proc) {
+        if (minMemPerProc > maxMemPerProc) {
             std::cout << "ERROR: min-mem-per-proc must be <= max-mem-per-proc.\n";
             return false;
         }
-        // One instruction can touch the symbol-table page AND a data page, so >= 2 frames.
-        if (max_overall_mem / mem_per_frame < 2) {
-            std::cout << "ERROR: need at least 2 frames (max-overall-mem / mem-per-frame).\n";
+        if (memPerFrame > maxOverallMem || maxOverallMem / memPerFrame < 2) {
+            // An instruction may need the symbol-table page AND a data page at the same time.
+            std::cout << "ERROR: need at least 2 frames (max-overall-mem / mem-per-frame >= 2).\n";
             return false;
         }
         return true;
     }
+
+private:
+    static bool memErr() { std::cout << "ERROR: memory parameter out of range.\n"; return false; }
 };
 
 #endif // CONFIG_H
