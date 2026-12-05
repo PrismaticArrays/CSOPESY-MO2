@@ -4,7 +4,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
-#include "../Config.h"
+#include "../config.h"
 #include "../MemoryManager.h"
 #include "../Scheduler.h"
 
@@ -30,6 +30,20 @@ static std::string prints(int n, const char* tag) {
 }
 
 int main() {
+    { // Assessment config memory values are accepted even when below 64 bytes or above RAM.
+        Config c;
+        c.maxOverallMem = 32768; c.memPerFrame = 32; c.minMemPerProc = 8; c.maxMemPerProc = 8;
+        CHECK(c.validateMemory(), "assessment case 1 accepts 32-byte frames and 8-byte process allocations");
+        c.maxOverallMem = 16384; c.memPerFrame = 8; c.minMemPerProc = 32768; c.maxMemPerProc = 32768;
+        CHECK(c.validateMemory(), "assessment case 5 accepts 8-byte frames and process allocations larger than RAM");
+        c.maxOverallMem = 1024; c.memPerFrame = 256; c.minMemPerProc = 1024; c.maxMemPerProc = 1024;
+        CHECK(c.validateMemory(), "assessment case 2 accepts a single-process-sized allocation");
+        c.maxOverallMem = 4096; c.memPerFrame = 64; c.minMemPerProc = 512; c.maxMemPerProc = 512;
+        CHECK(c.validateMemory(), "assessment case 3 memory values are accepted");
+        c.minMemPerProc = 128; c.maxMemPerProc = 512;
+        CHECK(c.validateMemory(), "assessment case 4 memory range is accepted");
+    }
+
     Config cfg; cfg.numCpu = 1; cfg.quantumCycles = 3; cfg.delayPerExec = 0;
     cfg.maxOverallMem = 256; cfg.memPerFrame = 64;
 
