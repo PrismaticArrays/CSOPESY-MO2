@@ -50,10 +50,11 @@ void SystemEmulator::tickOnce() {
 }
 
 uint32_t SystemEmulator::pickProcessMemSize() {
-    std::vector<uint32_t> opts;
-    for (uint32_t s = 64; s <= 65536; s <<= 1)
-        if (s >= config.minMemPerProc && s <= config.maxMemPerProc) opts.push_back(s);
-    return opts[rng() % opts.size()];
+    // Assessment configurations may specify any positive allocation size, including
+    // values below 64 bytes and values that are not powers of two.
+    // Config validation guarantees min <= max and both fit in uint32_t.
+    std::uniform_int_distribution<uint32_t> distribution(config.minMemPerProc, config.maxMemPerProc);
+    return distribution(rng);
 }
 
 std::shared_ptr<Process> SystemEmulator::makeProcess(const std::string& name, uint32_t mem) {
