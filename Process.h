@@ -11,7 +11,7 @@
 #include <sstream>
 #include "Instruction.h"
 
-enum class ProcessState { READY, RUNNING, SLEEPING, FINISHED, TERMINATED };
+enum class ProcessState { READY, RUNNING, SLEEPING, BLOCKED, FINISHED, TERMINATED };
 
 inline std::string formatTime(const char* fmt) {
     std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
