@@ -118,6 +118,20 @@ int main() {
         for (uint64_t t = 1; t <= 40; ++t) s.tick(t);
         CHECK(s.activeTicks() == 15, "3 instructions x (1 exec + 4 delay) = 15 active ticks");
     }
+    { // ---- sub-64-byte generated processes still have room for the fixed symbol table
+        Config small = cfg;
+        small.numCpu = 4; small.scheduler = SchedulerAlgorithm::RR; small.quantumCycles = 4;
+        small.maxOverallMem = 32768; small.memPerFrame = 32;
+        small.minMemPerProc = 8; small.maxMemPerProc = 8;
+        MemoryManager mm(small); Scheduler s(small, mm);
+        auto P = std::make_shared<Process>(4, "small", 8);
+        mm.registerProcess(*P);
+        P->setupGenerated(100, 123456);
+        s.addProcess(P);
+        CHECK(P->pageTable.size() == 2, "8-byte process reserves virtual pages for the 64-byte symbol table");
+        for (uint64_t tick = 1; tick <= 300; ++tick) s.tick(tick);
+        CHECK(P->state == ProcessState::FINISHED, "generated 8-byte process executes without page-table overrun");
+    }
     { // ---- a single frame is a valid configuration; an oversized process blocks safely
         Config c4 = cfg; c4.maxOverallMem = 64; c4.memPerFrame = 64; c4.scheduler = SchedulerAlgorithm::FCFS;
         CHECK(c4.validateMemory(), "one physical frame is permitted by the configuration rules");
