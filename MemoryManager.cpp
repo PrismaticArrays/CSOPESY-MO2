@@ -18,7 +18,12 @@ MemoryManager::MemoryManager(const Config& cfg) {
 MemoryManager::~MemoryManager() { flushBackingStore(true); }
 
 void MemoryManager::registerProcess(Process& p) {
-    uint32_t pages = (p.memSize + frameSize - 1) / frameSize;     // ceil: a process may be smaller than a frame
+    // The symbol table occupies the first 64 virtual bytes even when the configured
+    // process allocation is smaller (e.g. the assessment's 8-byte allocation).
+    // Keep enough virtual pages for that fixed metadata area; data-address checks
+    // still use p.memSize, so this does not make out-of-range data accesses valid.
+    const uint32_t virtualBytes = std::max(p.memSize, Process::kSymbolTableBytes);
+    const uint32_t pages = virtualBytes / frameSize + (virtualBytes % frameSize != 0);
     p.pageTable.assign(pages, PageTableEntry());                   // demand paging: nothing loaded yet
 }
 
