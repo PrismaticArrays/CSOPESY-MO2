@@ -114,6 +114,8 @@ std::string SystemEmulator::processScreenText(const std::shared_ptr<Process>& p)
     else if (p->state == ProcessState::TERMINATED) {
         ss << "\nShut down due to memory access violation error that occurred at " << p->violationTime
            << ". 0x" << std::uppercase << std::hex << p->violationAddr << " invalid.\n";
+    } else if (p->state == ProcessState::BLOCKED) {
+        ss << "\nBlocked: insufficient physical memory to service this process.\n";
     } else {
         ss << "\nCurrent instruction line: " << p->currentLine << "\nLines of code: " << p->totalLines << "\n";
     }
@@ -132,6 +134,11 @@ std::string SystemEmulator::listLocked() {
         if (p->state == ProcessState::RUNNING)
             ss << std::left << std::setw(12) << p->name << "(" << p->creationTime << ")    Core: " << p->core
                << "    " << p->currentLine << " / " << p->totalLines << "\n";
+    ss << "\nBlocked processes (insufficient physical memory):\n";
+    for (const auto& p : allProcesses)
+        if (p->state == ProcessState::BLOCKED)
+            ss << std::left << std::setw(12) << p->name << "(" << p->creationTime << ")    Blocked    "
+               << p->currentLine << " / " << p->totalLines << "\n";
     ss << "\nFinished processes:\n";
     for (const auto& p : allProcesses)
         if (p->state == ProcessState::FINISHED)
@@ -180,9 +187,10 @@ std::string SystemEmulator::vmstat() {
     std::lock_guard<std::mutex> g(lock);
     mm->flushBackingStore(true);
     MemStats m = mm->stats();
-    size_t runningN = 0, ready = sched->readyCount(), sleeping = sched->sleepingCount(), fin = 0, term = 0;
+    size_t runningN = 0, blocked = 0, ready = sched->readyCount(), sleeping = sched->sleepingCount(), fin = 0, term = 0;
     for (const auto& p : allProcesses) {
         if (p->state == ProcessState::RUNNING) ++runningN;
+        else if (p->state == ProcessState::BLOCKED) ++blocked;
         else if (p->state == ProcessState::FINISHED) ++fin;
         else if (p->state == ProcessState::TERMINATED) ++term;
     }
@@ -199,7 +207,7 @@ std::string SystemEmulator::vmstat() {
     row(m.pagesOut,   "pages paged out");
     ss << "\n";
     row(runningN,     "active processes (running on a core)");
-    row(ready + sleeping, "inactive processes (ready/sleeping)");
+    row(ready + sleeping + blocked, "inactive processes (ready/sleeping/blocked)");
     row(fin,          "finished processes");
     row(term,         "processes terminated (memory violation)");
     row(m.frameSize,  "bytes per page/frame");
