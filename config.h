@@ -111,9 +111,8 @@ struct Config {
             std::cout << "ERROR: min-mem-per-proc must be <= max-mem-per-proc.\n";
             return false;
         }
-        if (memPerFrame > maxOverallMem || maxOverallMem / memPerFrame < 2) {
-            // An instruction may need the symbol-table page AND a data page at the same time.
-            std::cout << "ERROR: need at least 2 frames (max-overall-mem / mem-per-frame >= 2).\n";
+        if (memPerFrame > maxOverallMem) {
+            std::cout << "ERROR: mem-per-frame must not exceed max-overall-mem (at least 1 frame is required).\n";
             return false;
         }
         return true;
