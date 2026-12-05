@@ -39,6 +39,7 @@ public:
     MemStats stats() const;
     size_t   swappedPages() const { return backingStore.size(); }
     uint32_t frameBytes() const { return frameSize; }
+    uint32_t totalBytes() const { return numFrames * frameSize; }
     uint32_t residentBytes(const Process& p) const { return (uint32_t)p.residentPages() * frameSize; }
 
     void flushBackingStore(bool force = false);
@@ -57,7 +58,7 @@ private:
     std::chrono::steady_clock::time_point lastFlush;
 
     uint8_t* bytePtr(const Process& p, uint32_t vaddr) const;
-    void pageIn(Process& p, uint32_t page, const uint32_t* pinned, int nPinned);
+    bool pageIn(Process& p, uint32_t page, const uint32_t* pinned, int nPinned);
     int  selectVictim(const Process& requester, const uint32_t* pinned, int nPinned) const;
     void evict(int frame);
 };
