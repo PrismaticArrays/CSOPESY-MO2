@@ -67,11 +67,12 @@ void MemoryManager::evict(int frame) {
     ++pagesOut;
 }
 
-void MemoryManager::pageIn(Process& p, uint32_t page, const uint32_t* pinned, int nPinned) {
+bool MemoryManager::pageIn(Process& p, uint32_t page, const uint32_t* pinned, int nPinned) {
     int frame;
     if (!freeFrames.empty()) { frame = freeFrames.front(); freeFrames.pop_front(); }
     else {
         frame = selectVictim(p, pinned, nPinned);
+        if (frame < 0) return false;
         evict(frame);
     }
 
@@ -89,12 +90,20 @@ void MemoryManager::pageIn(Process& p, uint32_t page, const uint32_t* pinned, in
     frameTable[frame].owner = &p;
     frameTable[frame].page  = page;
     ++pagesIn; ++p.pageFaults;
+    return true;
 }
 
 int MemoryManager::ensureResident(Process& p, const uint32_t* pages, int n) {
+    if (n < 0 || (uint32_t)n > numFrames) return -1;
+    for (int i = 0; i < n; ++i)
+        if (pages[i] >= p.pageTable.size()) return -1;
+
     int faults = 0;
     for (int i = 0; i < n; ++i) {
-        if (!p.pageTable[pages[i]].valid) { pageIn(p, pages[i], pages, n); ++faults; }
+        if (!p.pageTable[pages[i]].valid) {
+            if (!pageIn(p, pages[i], pages, n)) return -1;
+            ++faults;
+        }
     }
     return faults;
 }
