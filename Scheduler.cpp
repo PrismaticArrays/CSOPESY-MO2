@@ -49,8 +49,13 @@ Scheduler::Result Scheduler::execute(Process& p, int coreId, uint64_t now) {
         else faults += result;
     };
     auto ensureSymbol = [&]() {
-        const uint32_t symbolPage = 0;
-        ensure(&symbolPage, 1);
+        // The fixed 64-byte symbol table can span multiple pages when frames
+        // are smaller than 64 bytes (e.g. 32-byte frames in assessment case 1).
+        const uint32_t symbolPages = Process::kSymbolTableBytes / frame +
+            (Process::kSymbolTableBytes % frame != 0);
+        std::vector<uint32_t> pages(symbolPages);
+        for (uint32_t i = 0; i < symbolPages; ++i) pages[i] = i;
+        ensure(pages.data(), (int)pages.size());
     };
     auto requiredPages = [&](uint32_t addr, bool includeSymbol, uint32_t out[3]) {
         uint32_t data[2] = {addr / frame, (addr + 1) / frame};
