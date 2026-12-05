@@ -28,7 +28,7 @@ public:
     const std::vector<std::shared_ptr<Process>>& coreSlots() const { return cores; }
 
 private:
-    enum class Result { OK, SLEEP, VIOLATION };
+    enum class Result { OK, SLEEP, BLOCKED, VIOLATION };
 
     const Config&  cfg;
     MemoryManager& mm;
