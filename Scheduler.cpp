@@ -32,9 +32,11 @@ void Scheduler::finish(const std::shared_ptr<Process>& p, ProcessState st) {
 // handling, possibly evicting a victim) and only then is the instruction performed. Each page-in costs the
 // process one extra tick (recorded in busyTicks), so faults are visible in the CPU tick accounting.
 Scheduler::Result Scheduler::execute(Process& p, int coreId, uint64_t now) {
-    // The assessment's insufficient-memory case expects a process that cannot fit
-    // in physical memory to remain unable to execute, rather than thrashing forever.
-    if (p.memSize > mm.totalBytes()) return Result::BLOCKED;
+    // Batch-generated processes use the configured min/max allocation as a required
+    // allocation. If that generated allocation exceeds physical memory, the assessment's
+    // insufficient-memory scenario cannot admit the process; leave it blocked.
+    // User-created processes still use demand paging and may have virtual memory > RAM.
+    if (p.generated && p.memSize > mm.totalBytes()) return Result::BLOCKED;
 
     Instruction in = p.fetch();
     const uint32_t frame = mm.frameBytes();
