@@ -104,6 +104,15 @@ int main() {
         for (uint64_t t = 1; t <= 40; ++t) s.tick(t);
         CHECK(s.activeTicks() == 15, "3 instructions x (1 exec + 4 delay) = 15 active ticks");
     }
+    { // ---- a single frame is a valid configuration; an oversized process blocks safely
+        Config c4 = cfg; c4.maxOverallMem = 64; c4.memPerFrame = 64; c4.scheduler = SchedulerAlgorithm::FCFS;
+        CHECK(c4.validateMemory(), "one physical frame is permitted by the configuration rules");
+        MemoryManager mm(c4); Scheduler s(c4, mm);
+        auto P = userProc(mm, s, 3, "B", 128, "DECLARE x 1; WRITE 0x40 7");
+        s.tick(1);
+        CHECK(P->state == ProcessState::BLOCKED, "process larger than physical memory is blocked without crashing");
+        CHECK(s.usedCores() == 0, "blocked process releases its CPU core");
+    }
     std::cout << (failures ? "\nSOME TESTS FAILED\n" : "\nALL TESTS PASSED\n");
     return failures ? 1 : 0;
 }
