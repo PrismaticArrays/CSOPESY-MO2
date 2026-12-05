@@ -10,7 +10,10 @@
 enum class SchedulerAlgorithm { FCFS, RR };
 
 inline bool isValidMemSize(unsigned long long v) {
-    return v >= 64 && v <= 65536 && (v & (v - 1)) == 0;   // power of 2 in [2^6, 2^16]
+    // Assessment configs intentionally include sub-64-byte frames/processes and
+    // process allocations larger than physical memory. Accept any positive value
+    // representable by the simulator's uint32_t memory fields.
+    return v >= 1 && v <= UINT32_MAX;
 }
 
 struct Config {
@@ -104,18 +107,15 @@ struct Config {
     bool validateMemory() const {
         if (!isValidMemSize(maxOverallMem) || !isValidMemSize(memPerFrame) ||
             !isValidMemSize(minMemPerProc) || !isValidMemSize(maxMemPerProc)) {
-            std::cout << "ERROR: memory parameters must be powers of 2 in [64, 65536].\n";
+            std::cout << "ERROR: memory parameters must be positive values within the supported 32-bit range.\n";
             return false;
         }
         if (minMemPerProc > maxMemPerProc) {
             std::cout << "ERROR: min-mem-per-proc must be <= max-mem-per-proc.\n";
             return false;
         }
-        if (memPerFrame > maxOverallMem || maxOverallMem / memPerFrame < 2) {
-            // An instruction may need the symbol-table page AND a data page at the same time.
-            std::cout << "ERROR: need at least 2 frames (max-overall-mem / mem-per-frame >= 2).\n";
-            return false;
-        }
+        // A frame larger than physical memory is still a syntactically valid
+        // configuration; the allocator simply exposes zero complete frames.
         return true;
     }
 

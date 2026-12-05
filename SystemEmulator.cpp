@@ -50,10 +50,11 @@ void SystemEmulator::tickOnce() {
 }
 
 uint32_t SystemEmulator::pickProcessMemSize() {
-    std::vector<uint32_t> opts;
-    for (uint32_t s = 64; s <= 65536; s <<= 1)
-        if (s >= config.minMemPerProc && s <= config.maxMemPerProc) opts.push_back(s);
-    return opts[rng() % opts.size()];
+    // Assessment configurations may specify any positive allocation size, including
+    // values below 64 bytes and values that are not powers of two.
+    // Config validation guarantees min <= max and both fit in uint32_t.
+    std::uniform_int_distribution<uint32_t> distribution(config.minMemPerProc, config.maxMemPerProc);
+    return distribution(rng);
 }
 
 std::shared_ptr<Process> SystemEmulator::makeProcess(const std::string& name, uint32_t mem) {
@@ -114,6 +115,8 @@ std::string SystemEmulator::processScreenText(const std::shared_ptr<Process>& p)
     else if (p->state == ProcessState::TERMINATED) {
         ss << "\nShut down due to memory access violation error that occurred at " << p->violationTime
            << ". 0x" << std::uppercase << std::hex << p->violationAddr << " invalid.\n";
+    } else if (p->state == ProcessState::BLOCKED) {
+        ss << "\nBlocked: insufficient physical memory to service this process.\n";
     } else {
         ss << "\nCurrent instruction line: " << p->currentLine << "\nLines of code: " << p->totalLines << "\n";
     }
@@ -132,6 +135,11 @@ std::string SystemEmulator::listLocked() {
         if (p->state == ProcessState::RUNNING)
             ss << std::left << std::setw(12) << p->name << "(" << p->creationTime << ")    Core: " << p->core
                << "    " << p->currentLine << " / " << p->totalLines << "\n";
+    ss << "\nBlocked processes (insufficient physical memory):\n";
+    for (const auto& p : allProcesses)
+        if (p->state == ProcessState::BLOCKED)
+            ss << std::left << std::setw(12) << p->name << "(" << p->creationTime << ")    Blocked    "
+               << p->currentLine << " / " << p->totalLines << "\n";
     ss << "\nFinished processes:\n";
     for (const auto& p : allProcesses)
         if (p->state == ProcessState::FINISHED)
@@ -180,9 +188,10 @@ std::string SystemEmulator::vmstat() {
     std::lock_guard<std::mutex> g(lock);
     mm->flushBackingStore(true);
     MemStats m = mm->stats();
-    size_t runningN = 0, ready = sched->readyCount(), sleeping = sched->sleepingCount(), fin = 0, term = 0;
+    size_t runningN = 0, blocked = 0, ready = sched->readyCount(), sleeping = sched->sleepingCount(), fin = 0, term = 0;
     for (const auto& p : allProcesses) {
         if (p->state == ProcessState::RUNNING) ++runningN;
+        else if (p->state == ProcessState::BLOCKED) ++blocked;
         else if (p->state == ProcessState::FINISHED) ++fin;
         else if (p->state == ProcessState::TERMINATED) ++term;
     }
@@ -199,7 +208,7 @@ std::string SystemEmulator::vmstat() {
     row(m.pagesOut,   "pages paged out");
     ss << "\n";
     row(runningN,     "active processes (running on a core)");
-    row(ready + sleeping, "inactive processes (ready/sleeping)");
+    row(ready + sleeping + blocked, "inactive processes (ready/sleeping/blocked)");
     row(fin,          "finished processes");
     row(term,         "processes terminated (memory violation)");
     row(m.frameSize,  "bytes per page/frame");

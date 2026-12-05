@@ -32,7 +32,7 @@ scheduler, processes that run a small instruction set, and a **demand-paging mem
 - **Two schedulers:** First-Come First-Served (non-preemptive) and Round Robin (time-sliced), selected in `config.txt`.
 - **Demand paging:** pages are loaded only when referenced; page faults are handled before the instruction runs; FIFO page replacement.
 - **Backing store:** evicted pages are written to `csopesy-backing-store.txt`, which can be opened at any time.
-- **Per-process memory:** `screen -s <name> <size>` with sizes that are powers of two in [64, 65536] bytes.
+- **Per-process memory:** `screen -s <name> <size>` with positive sizes representable by the simulator's 32-bit memory fields.
 - **Memory instructions:** `READ` / `WRITE` on uint16 values, with memory access violations that terminate the process.
 - **User-defined programs:** `screen -c` runs 1-50 user-written instructions.
 - **Monitoring:** `process-smi` (summary), `vmstat` (detailed), `screen -ls`, `report-util`.
@@ -104,8 +104,8 @@ max-mem-per-proc 4096
 | `batch-process-freq` | 1 - 2^32 | `scheduler-start` creates one process every N CPU ticks (1 = every tick). |
 | `min-ins`, `max-ins` | 1 - 2^32 | Instruction count of each generated process is random in this range (`min-ins <= max-ins`). |
 | `delays-per-exec` | 0 - 2^32 | Busy-wait ticks after each instruction; the process keeps its core. 0 = one instruction per tick. |
-| `max-overall-mem` | 2^6 - 2^16 | Total physical memory in bytes (power of 2). |
-| `mem-per-frame` | 2^6 - 2^16 | Frame / page size in bytes (power of 2). Frames = `max-overall-mem / mem-per-frame`, and must be **at least 2**. |
+| `max-overall-mem` | 1 - 2^32-1 | Total physical memory in bytes (positive 32-bit value). |
+| `mem-per-frame` | 1 - 2^32-1 | Frame / page size in bytes (positive 32-bit value). Values larger than total memory are accepted but yield zero complete frames. |
 | `min-mem-per-proc`, `max-mem-per-proc` | 2^6 - 2^16 | A generated process gets a random power of two in this range (`min <= max`). |
 | `tick-ms` *(optional, not in the spec)* | 1 - 1000 | Wall-clock length of one CPU tick. Default 1 ms. Omit it unless you need a slower or faster simulation. |
 
@@ -130,7 +130,7 @@ max-mem-per-proc 4096
 **Inside a process screen:** `process-smi` refreshes the process's logs, instruction progress and memory info; `exit` returns to the main menu.
 
 **Error messages**
-- `invalid memory allocation` - memory size is not a power of 2 in [64, 65536].
+- `invalid memory allocation` - memory size is zero or exceeds the simulator's supported 32-bit range.
 - `invalid command` - `screen -c` instruction string is empty, has more than 50 instructions, or contains a malformed instruction.
 - `Process <name> already exists.` - duplicate process name.
 - `Process <name> not found.` - unknown process, or one that already finished.
@@ -255,15 +255,15 @@ backing-store round trips with only 2 frames, memory access violations, and `del
 | Symptom | Fix |
 |---|---|
 | `ERROR: Config file 'config.txt' not found.` | Run the program from the folder containing `config.txt`. |
-| `ERROR: memory parameters must be powers of 2 in [64, 65536].` | Fix the four memory keys in `config.txt`. |
-| `ERROR: need at least 2 frames` | Make `max-overall-mem / mem-per-frame >= 2`. |
+| `ERROR: memory parameters must be positive values within the supported 32-bit range.` | Use positive memory values that fit in 32 bits. |
+
 | `Please initialize the application first...` | Type `initialize` first. |
 | `ERROR: System already initialized.` | Restart the program to load a changed config. |
 | Linker errors about `pthread` | Add `-pthread`; on MinGW try without `-static`. |
 | Include errors on Linux | File names are case-sensitive; use the names exactly as in this repo (`Config.h`, `Instruction.h`, ...). |
 | Process screen shows no logs right after `screen -s` | The process may not have run yet; type `process-smi` to refresh. |
 
-## Known limitations
+A generated process whose configured memory allocation exceeds physical memory is parked in a blocked state. This matches the insufficient-memory assessment scenario and prevents repeated page-fault attempts that cannot be satisfied.\n\n## Known limitations
 - `FOR` loops are not supported (neither in generated programs nor in `screen -c`).
 - Addresses `0x00`-`0x3F` overlap the symbol table; writing there overwrites variables (they are not rejected as violations).
 - The backing-store file mirrors an in-memory copy and can lag by up to 100 ms between flushes.

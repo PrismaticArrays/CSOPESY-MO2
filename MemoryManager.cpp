@@ -18,7 +18,12 @@ MemoryManager::MemoryManager(const Config& cfg) {
 MemoryManager::~MemoryManager() { flushBackingStore(true); }
 
 void MemoryManager::registerProcess(Process& p) {
-    uint32_t pages = (p.memSize + frameSize - 1) / frameSize;     // ceil: a process may be smaller than a frame
+    // The symbol table occupies the first 64 virtual bytes even when the configured
+    // process allocation is smaller (e.g. the assessment's 8-byte allocation).
+    // Keep enough virtual pages for that fixed metadata area; data-address checks
+    // still use p.memSize, so this does not make out-of-range data accesses valid.
+    const uint32_t virtualBytes = std::max(p.memSize, Process::kSymbolTableBytes);
+    const uint32_t pages = virtualBytes / frameSize + (virtualBytes % frameSize != 0);
     p.pageTable.assign(pages, PageTableEntry());                   // demand paging: nothing loaded yet
 }
 
@@ -67,11 +72,12 @@ void MemoryManager::evict(int frame) {
     ++pagesOut;
 }
 
-void MemoryManager::pageIn(Process& p, uint32_t page, const uint32_t* pinned, int nPinned) {
+bool MemoryManager::pageIn(Process& p, uint32_t page, const uint32_t* pinned, int nPinned) {
     int frame;
     if (!freeFrames.empty()) { frame = freeFrames.front(); freeFrames.pop_front(); }
     else {
         frame = selectVictim(p, pinned, nPinned);
+        if (frame < 0) return false;
         evict(frame);
     }
 
@@ -89,12 +95,20 @@ void MemoryManager::pageIn(Process& p, uint32_t page, const uint32_t* pinned, in
     frameTable[frame].owner = &p;
     frameTable[frame].page  = page;
     ++pagesIn; ++p.pageFaults;
+    return true;
 }
 
 int MemoryManager::ensureResident(Process& p, const uint32_t* pages, int n) {
+    if (n < 0 || (uint32_t)n > numFrames) return -1;
+    for (int i = 0; i < n; ++i)
+        if (pages[i] >= p.pageTable.size()) return -1;
+
     int faults = 0;
     for (int i = 0; i < n; ++i) {
-        if (!p.pageTable[pages[i]].valid) { pageIn(p, pages[i], pages, n); ++faults; }
+        if (!p.pageTable[pages[i]].valid) {
+            if (!pageIn(p, pages[i], pages, n)) return -1;
+            ++faults;
+        }
     }
     return faults;
 }
